@@ -89,6 +89,14 @@ in each installed font, and `cargo run --release --example soak -- log` runs a
 long session, printing memory and frame times as it goes; `soak -- words`,
 `marks`, `links`, `images`, `tui`, `search` and `tabs` do other kinds of work.
 
+`cargo run --release --example letter_forms` reports the order and the form of
+every letter in a drawn frame, as an adapter for the
+[Arabic terminal tests](https://github.com/bilarabiya/arabic-terminal-tests).
+Give it a monospace and an Arabic font file: it cannot name the forms inside
+the longer ligatures of Geeza Pro. With Noto Naskh Arabic, 49 of the 52 standard
+cases pass. The other three are Arabic sentences with more Latin letters than
+Arabic ones, which are [read as English](how-it-works.md#two-decisions-worth-explaining).
+
 `cargo run --release --example bench` reports frame times for a static screen,
 a screen with one row changed, and a screen with every row changed — the last
 being what a multiplexer produces whenever one pane scrolls, since each row
