@@ -1,0 +1,23 @@
+[package]
+name = "tamma-terminal-web"
+version = "0.1.0"
+edition = "2021"
+description = "Alef's terminal core for the web view of Tamma Desktop."
+license = "MIT"
+publish = false
+
+# A workspace of its own, so that building Alef never builds this.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+alef-term = { path = "../..", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
