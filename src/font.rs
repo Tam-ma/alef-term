@@ -106,16 +106,20 @@ pub struct Face {
 
 impl Face {
     fn load(path: &str, index: u32, style: Style) -> Result<Face> {
-        let data = font_data(path)?;
+        Self::parse(path, font_data(path)?, index, style)
+    }
+
+    /// `name` says which font it was if it turns out to be unusable.
+    fn parse(name: &str, data: &'static [u8], index: u32, style: Style) -> Result<Face> {
         let mut hb = rustybuzz::Face::from_slice(data, index)
-            .ok_or_else(|| anyhow!("{path}#{index}: not a usable face"))?;
+            .ok_or_else(|| anyhow!("{name}#{index}: not a usable face"))?;
         let weight = hb.variation_axes().into_iter().find(|axis| axis.tag.to_bytes() == *b"wght")
             .map(|axis| (if style.bold { 700.0f32 } else { 400.0f32 }).clamp(axis.min_value, axis.max_value));
         if let Some(value) = weight {
             hb.set_variations(&[rustybuzz::Variation { tag: rustybuzz::ttf_parser::Tag::from_bytes(b"wght"), value }]);
         }
         let swash = swash::FontRef::from_index(data, index as usize)
-            .ok_or_else(|| anyhow!("{path}#{index}: swash rejected the face"))?;
+            .ok_or_else(|| anyhow!("{name}#{index}: swash rejected the face"))?;
         let upem = hb.units_per_em() as f32;
         let space_advance = hb
             .glyph_index(' ')
@@ -241,6 +245,8 @@ pub struct Fonts {
     generation: u64,
     /// Every installed face, searched for characters the stack does not cover.
     db: fontdb::Database,
+    /// The bytes of the faces in `db` that the caller handed over.
+    given: Given,
     /// The face found for each such character, or `None` when no installed
     /// font has it. Each character is searched for once.
     fallback: crate::hash::FastMap<char, Option<usize>>,
@@ -370,19 +376,27 @@ fn style_of(s: Style) -> (fontdb::Weight, fontdb::Style) {
     )
 }
 
-/// Find the best face for `family` in `style`, as a (path, face index) pair.
+/// Fonts handed over as bytes rather than read from files. The database keeps
+/// them too, but does not say that they live as long as the process.
+type Given = HashMap<fontdb::ID, &'static [u8]>;
+
+/// Load a face the database knows of, from its file or from the given bytes.
+fn load_face(face: &fontdb::FaceInfo, given: &Given, style: Style) -> Result<Face> {
+    match (given.get(&face.id), &face.source) {
+        (Some(data), _) => Face::parse(&face.post_script_name, data, face.index, style),
+        (None, fontdb::Source::File(path)) => {
+            let path = path.to_str().ok_or_else(|| anyhow!("{path:?}: not a readable path"))?;
+            Face::load(path, face.index, style)
+        }
+        _ => Err(anyhow!("{}: not in a file", face.post_script_name)),
+    }
+}
+
+/// Find the best face for `family` in `style`.
 ///
 /// Matching is done by walking the database rather than through `Query`, so an
 /// exactly-named family always wins and we can fall back within the family when
 /// a particular style is missing.
-fn find_face(db: &fontdb::Database, family: &str, style: Style) -> Option<(String, u32)> {
-    let face = best_face(db, family, style)?;
-    match &face.source {
-        fontdb::Source::File(p) => Some((p.to_str()?.to_string(), face.index)),
-        _ => None,
-    }
-}
-
 fn best_face<'a>(db: &'a fontdb::Database, family: &str, style: Style) -> Option<&'a fontdb::FaceInfo> {
     let (want_weight, want_style) = style_of(style);
     let mut best: Option<(&fontdb::FaceInfo, i32)> = None;
@@ -444,10 +458,6 @@ impl Fonts {
         mono: Option<&str>,
         arabic: Option<&str>,
     ) -> Result<Fonts> {
-        let mut faces = Vec::new();
-        let mut map = HashMap::new();
-        let mut arabic_family = "Fallback".to_string();
-
         // Ask the platform what it has, rather than guessing at paths. This is
         // also what makes the font stack work off macOS.
         let mut db = fontdb::Database::new();
@@ -458,6 +468,41 @@ impl Fonts {
                 db.load_fonts_dir(p);
             }
         }
+        Self::from_database(size_px, arabic_scale, mono, arabic, db, Given::new(), FALLBACK_PATHS)
+    }
+
+    /// As [`Fonts::with_families`], from the bytes of font files instead of
+    /// the installed fonts, for a caller that has no file system. Nothing else
+    /// is searched: a character in none of `data` is drawn as a missing glyph.
+    pub fn with_data(
+        size_px: f32,
+        arabic_scale: Option<f32>,
+        mono: Option<&str>,
+        arabic: Option<&str>,
+        data: &[&'static [u8]],
+    ) -> Result<Fonts> {
+        let mut db = fontdb::Database::new();
+        let mut given = Given::new();
+        for &bytes in data {
+            for id in db.load_font_source(fontdb::Source::Binary(std::sync::Arc::new(bytes))) {
+                given.insert(id, bytes);
+            }
+        }
+        Self::from_database(size_px, arabic_scale, mono, arabic, db, given, &[])
+    }
+
+    fn from_database(
+        size_px: f32,
+        arabic_scale: Option<f32>,
+        mono: Option<&str>,
+        arabic: Option<&str>,
+        db: fontdb::Database,
+        given: Given,
+        fallback_paths: &[(Slot, &str, u32)],
+    ) -> Result<Fonts> {
+        let mut faces = Vec::new();
+        let mut map = HashMap::new();
+        let mut arabic_family = "Fallback".to_string();
 
         for (slot, families) in FAMILIES {
             let preferred = match slot {
@@ -466,7 +511,7 @@ impl Fonts {
                 _ => None,
             };
             if let Some(p) = preferred {
-                if find_face(&db, p, Style::default()).is_none() {
+                if best_face(&db, p, Style::default()).is_none() {
                     log::warn!("configured font {p:?} not found; using the built-in list");
                 }
             }
@@ -475,13 +520,13 @@ impl Fonts {
                     if map.contains_key(&(*slot, style)) {
                         continue;
                     }
-                    let Some((path, idx)) = find_face(&db, family, style) else { continue };
-                    match Face::load(&path, idx, style) {
+                    let Some(found) = best_face(&db, family, style) else { continue };
+                    match load_face(found, &given, style) {
                         Ok(f) => {
                             faces.push(f);
                             map.insert((*slot, style), faces.len() - 1);
                         }
-                        Err(e) => log::debug!("skipping {path}#{idx}: {e}"),
+                        Err(e) => log::debug!("skipping {e}"),
                     }
                 }
                 // Once a family has supplied the regular face, stay with it for
@@ -493,7 +538,7 @@ impl Fonts {
             }
         }
 
-        for (slot, path, idx) in FALLBACK_PATHS {
+        for (slot, path, idx) in fallback_paths {
             if map.contains_key(&(*slot, Style::default())) {
                 continue;
             }
@@ -568,6 +613,7 @@ impl Fonts {
             auto_arabic_scale: auto,
             generation: 0,
             db,
+            given,
             fallback: Default::default(),
             extras: Vec::new(),
             curl: None,
@@ -817,8 +863,7 @@ impl Fonts {
         let preferred = FALLBACK_FAMILIES.iter().filter_map(|family| best_face(&self.db, family, Style::default()));
         let others = self.db.faces().filter(|face| face.style == fontdb::Style::Normal);
         let info = preferred.chain(others).find(|&face| real(face) && has(face.id))?;
-        let fontdb::Source::File(path) = &info.source else { return None };
-        let face = match Face::load(path.to_str()?, info.index, Style::default()) {
+        let face = match load_face(info, &self.given, Style::default()) {
             Ok(face) => face,
             Err(e) => {
                 log::debug!("fallback for {c:?}: {e}");
