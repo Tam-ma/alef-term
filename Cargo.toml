@@ -9,8 +9,19 @@ readme = "README.md"
 keywords = ["terminal", "arabic", "bidi", "rtl"]
 categories = ["command-line-utilities"]
 
+[features]
+default = ["app"]
+# The windowed terminal. Without it the crate is the terminal core only:
+# grid, parser, Arabic layout and the software renderer.
+app = ["dep:winit", "dep:arboard", "dep:softbuffer", "dep:wgpu", "dep:pollster", "dep:portable-pty", "dep:env_logger"]
+
+[[bin]]
+name = "alef-term"
+path = "src/main.rs"
+required-features = ["app"]
+
 [dependencies]
-winit = "0.30.13"
+winit = { version = "0.30.13", optional = true }
 rustybuzz = "0.20.1"
 swash = "0.2.10"
 unicode-bidi = "0.3.18"
@@ -18,22 +29,22 @@ unicode-bidi = "0.3.18"
 unicode-width = "0.2.2"
 unicode-normalization = "0.1.25"
 vte = "0.15.0"
-portable-pty = "0.9.0"
+portable-pty = { version = "0.9.0", optional = true }
 fontdb = "0.24.0"
 png = "0.18"
 flate2 = "1.1"
-arboard = { version = "3.6.1", features = ["wayland-data-control"] }
+arboard = { version = "3.6.1", features = ["wayland-data-control"], optional = true }
 anyhow = "1.0"
 bitflags = "2.13"
 log = "0.4"
-env_logger = "0.11"
+env_logger = { version = "0.11", optional = true }
 libc = "0.2"
-wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "metal", "vulkan"] }
-pollster = "0.4"
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "metal", "vulkan"], optional = true }
+pollster = { version = "0.4", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.1.5"
 memchr = "2.8.3"
-softbuffer = "0.4"
+softbuffer = { version = "0.4", optional = true }
 
 [dev-dependencies]
 winit = "0.30.13"

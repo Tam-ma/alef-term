@@ -48,6 +48,7 @@ pub struct DrawOpts<'a> {
     pub current: &'a [Span],
     pub search: Option<SearchBar<'a>>,
     pub picker: Option<PickerView<'a>>,
+    #[cfg(feature = "app")]
     pub commands: Option<&'a crate::commands::CommandPalette>,
     pub notice: Option<&'a str>,
     /// The window's tabs, when it has more than one.
@@ -66,6 +67,16 @@ pub fn tab_bar_height(fonts: &Fonts) -> f32 {
     fonts.cell_h.round()
 }
 
+impl DrawOpts<'_> {
+    /// Whether the command palette, which only the app has, covers the text.
+    fn commands_open(&self) -> bool {
+        #[cfg(feature = "app")]
+        return self.commands.is_some();
+        #[cfg(not(feature = "app"))]
+        false
+    }
+}
+
 impl Default for DrawOpts<'_> {
     fn default() -> Self {
         DrawOpts {
@@ -80,6 +91,7 @@ impl Default for DrawOpts<'_> {
             current: &[],
             search: None,
             picker: None,
+            #[cfg(feature = "app")]
             commands: None,
             notice: None,
             tabs: None,
@@ -839,6 +851,7 @@ impl Renderer {
         if let Some(p) = &opts.picker {
             self.draw_picker(canvas, fonts, term, p);
         }
+        #[cfg(feature = "app")]
         if let Some(commands) = opts.commands {
             self.draw_commands(canvas, fonts, term, commands);
         }
@@ -871,7 +884,7 @@ impl Renderer {
         let cursor_shown = term.modes.contains(crate::term::Modes::CURSOR_VISIBLE)
             && term.grid.view_offset == 0
             && (opts.cursor_on || !opts.focused)
-            && opts.picker.is_none() && opts.commands.is_none();
+            && opts.picker.is_none() && !opts.commands_open();
         if cursor_shown {
             let cur = term.grid.screen.cursor;
             if cur.row < rows {
@@ -996,6 +1009,7 @@ impl Renderer {
         canvas.fill_rect(ax + aw, height - 1.0, width - ax - aw, 1.0, rule);
     }
 
+    #[cfg(feature = "app")]
     fn draw_commands<T: Target>(&mut self, canvas: &mut T, fonts: &mut Fonts, term: &Terminal,
         p: &crate::commands::CommandPalette) {
         let palette = &term.palette;
