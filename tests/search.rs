@@ -212,3 +212,31 @@ fn hits_follow_their_text_while_output_streams_under_an_open_search() {
     }
     assert!(search.matches.iter().any(|m| text(&t, m.line).contains("a new needle")));
 }
+
+#[test]
+fn a_caller_with_its_own_clock_gets_the_same_pacing() {
+    use std::cell::Cell;
+    use std::time::Duration;
+    let mut t = Terminal::new(4, 40, 50);
+    let mut vt = Vt::new();
+    vt.feed(&mut t, b"needle\r\n");
+    let mut index = Index::default();
+    let mut search = Search { query: "needle".into(), ..Default::default() };
+    // Every look at this clock finds it 1 ms later, so indexing takes 1 ms.
+    let mut due = None;
+    let time = Cell::new(Duration::ZERO);
+    let clock = || {
+        time.set(time.get() + Duration::from_millis(1));
+        time.get()
+    };
+    assert_eq!(search.refresh_by(&mut index, &t.grid, 0, &mut due, clock), None);
+    assert_eq!(search.matches.len(), 1);
+
+    vt.feed(&mut t, b"needle\r\n");
+    let wait = search.refresh_by(&mut index, &t.grid, 1, &mut due, clock).expect("too soon to search again");
+    assert_eq!(wait, Duration::from_millis(12), "done at 2 ms, and ten times as long as it took");
+    assert_eq!(search.matches.len(), 1);
+    time.set(wait);
+    assert_eq!(search.refresh_by(&mut index, &t.grid, 1, &mut due, clock), None);
+    assert_eq!(search.matches.len(), 2);
+}

@@ -10,6 +10,7 @@
 use crate::grid::{Attrs, Grid};
 use crate::selection::Span;
 use memchr::memmem;
+use std::ops::{Add, Sub};
 use std::time::{Duration, Instant};
 
 /// Where a row's text starts in the flattened string.
@@ -244,20 +245,40 @@ impl Search {
     /// frame would make a long session stutter. Between refreshes the hits
     /// move along with their lines, and only new output waits.
     pub fn refresh(&mut self, index: &mut Index, grid: &Grid, epoch: u64) -> Option<Instant> {
+        let mut due = self.due;
+        let wait = self.refresh_by(index, grid, epoch, &mut due, Instant::now);
+        self.due = due;
+        wait
+    }
+
+    /// As [`Search::refresh`], on the caller's own clock, for a platform where
+    /// [`Instant::now`] panics. `due` stands in for [`Search::due`] and is kept
+    /// by the caller between calls.
+    pub fn refresh_by<T>(
+        &mut self,
+        index: &mut Index,
+        grid: &Grid,
+        epoch: u64,
+        due: &mut Option<T>,
+        now: impl Fn() -> T,
+    ) -> Option<T>
+    where
+        T: Copy + PartialOrd + Add<Duration, Output = T> + Sub<Output = Duration>,
+    {
         if index.key == Some(Index::key(grid, epoch)) {
             return None;
         }
         let resized = index.key.is_none_or(|(_, _, rows, cols, _)| (rows, cols) != (grid.rows, grid.cols));
-        let start = Instant::now();
+        let start = now();
         self.follow(grid.scrolled.saturating_sub(grid.scrollback.len() as u64));
-        if let Some(due) = self.due.filter(|&due| start < due && !resized) {
+        if let Some(due) = due.filter(|&due| start < due && !resized) {
             return Some(due);
         }
         let near = self.current_line();
         index.update(grid, epoch);
         self.run(index, near);
-        let took = start.elapsed();
-        self.due = Some(start + took + (took * REFRESH_SHARE).max(Duration::from_millis(1)));
+        let took = now() - start;
+        *due = Some(start + took + (took * REFRESH_SHARE).max(Duration::from_millis(1)));
         None
     }
 
