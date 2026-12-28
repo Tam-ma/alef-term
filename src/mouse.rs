@@ -4,7 +4,7 @@
 //! module exists to prevent (the wheel never being reported at all) survived
 //! precisely because there was nothing to test.
 
-use winit::keyboard::ModifiersState;
+use crate::keys::Mods;
 
 /// Button numbers as the protocol defines them.
 pub const BTN_LEFT: u8 = 0;
@@ -20,11 +20,11 @@ pub fn is_wheel(button: u8) -> bool {
 }
 
 /// Modifier bits folded into the button number: shift 4, meta 8, control 16.
-fn with_modifiers(button: u8, mods: ModifiersState) -> u8 {
+fn with_modifiers(button: u8, mods: Mods) -> u8 {
     button
-        + if mods.shift_key() { 4 } else { 0 }
-        + if mods.alt_key() { 8 } else { 0 }
-        + if mods.control_key() { 16 } else { 0 }
+        + if mods.shift { 4 } else { 0 }
+        + if mods.alt { 8 } else { 0 }
+        + if mods.ctrl { 16 } else { 0 }
 }
 
 /// Motion is reported with 32 added to the button number.
@@ -41,9 +41,10 @@ pub fn encode(
     pressed: bool,
     row: usize,
     col: usize,
-    mods: ModifiersState,
+    mods: impl Into<Mods>,
     sgr: bool,
 ) -> Option<Vec<u8>> {
+    let mods = mods.into();
     let b = with_modifiers(button, mods);
     let (r, c) = (row + 1, col + 1);
 

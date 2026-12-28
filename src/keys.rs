@@ -2,7 +2,63 @@
 //!
 //! Kept free of any window or terminal state so it can be tested directly.
 
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+/// Modifiers held while a key or a mouse button was pressed.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Mods {
+    pub shift: bool,
+    pub alt: bool,
+    pub ctrl: bool,
+    /// Command on a Mac, the Windows key elsewhere.
+    pub command: bool,
+}
+
+/// A key press, whichever windowing layer it came from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Key<'a> {
+    Named(NamedKey),
+    /// The text the key stands for, before Ctrl or Alt change it.
+    Character(&'a str),
+    /// Any other key that may still type something, such as a dead key.
+    Other,
+}
+
+/// The keys that send something other than text.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[rustfmt::skip]
+pub enum NamedKey {
+    Enter, Backspace, Tab, Escape, Space,
+    ArrowUp, ArrowDown, ArrowRight, ArrowLeft,
+    Home, End, Insert, Delete, PageUp, PageDown,
+    F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+    /// A key with no bytes of its own: Shift, a volume key.
+    Silent,
+}
+
+#[cfg(feature = "app")]
+impl From<winit::keyboard::ModifiersState> for Mods {
+    fn from(m: winit::keyboard::ModifiersState) -> Self {
+        Mods { shift: m.shift_key(), alt: m.alt_key(), ctrl: m.control_key(), command: m.super_key() }
+    }
+}
+
+#[cfg(feature = "app")]
+impl<'a> From<&'a winit::keyboard::Key> for Key<'a> {
+    fn from(key: &'a winit::keyboard::Key) -> Self {
+        use winit::keyboard::{Key as Pressed, NamedKey as Name};
+        macro_rules! same {
+            ($name:expr, $($key:ident)*) => {
+                match $name { $(Name::$key => NamedKey::$key,)* _ => NamedKey::Silent }
+            };
+        }
+        match key {
+            Pressed::Named(name) => Key::Named(same!(name,
+                Enter Backspace Tab Escape Space ArrowUp ArrowDown ArrowRight ArrowLeft
+                Home End Insert Delete PageUp PageDown F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12)),
+            Pressed::Character(text) => Key::Character(text),
+            _ => Key::Other,
+        }
+    }
+}
 
 /// Terminal state that changes how a key is encoded.
 #[derive(Clone, Copy, Default)]
@@ -16,15 +72,15 @@ pub struct KeyContext {
 
 /// Kitty's modifier bitmask: shift 1, alt 2, ctrl 4, super 8, reported as
 /// `1 + mask` so an unmodified key is `1`.
-fn kitty_mods(mods: ModifiersState) -> u8 {
-    1 + (mods.shift_key() as u8)
-        + 2 * (mods.alt_key() as u8)
-        + 4 * (mods.control_key() as u8)
-        + 8 * (mods.super_key() as u8)
+fn kitty_mods(mods: Mods) -> u8 {
+    1 + (mods.shift as u8)
+        + 2 * (mods.alt as u8)
+        + 4 * (mods.ctrl as u8)
+        + 8 * (mods.command as u8)
 }
 
 /// `CSI <codepoint> [; <mods>] u`
-fn csi_u(codepoint: u32, mods: ModifiersState) -> Vec<u8> {
+fn csi_u(codepoint: u32, mods: Mods) -> Vec<u8> {
     match kitty_mods(mods) {
         1 => format!("\x1b[{codepoint}u").into_bytes(),
         m => format!("\x1b[{codepoint};{m}u").into_bytes(),
@@ -33,15 +89,14 @@ fn csi_u(codepoint: u32, mods: ModifiersState) -> Vec<u8> {
 
 /// Encode a key press. `text` is the text the OS keyboard layout produced,
 /// which is what carries Arabic (and every other non-ASCII layout) through.
-pub fn encode(
-    key: &Key,
+pub fn encode<'a>(
+    key: impl Into<Key<'a>>,
     text: Option<&str>,
-    mods: ModifiersState,
+    mods: impl Into<Mods>,
     ctx: KeyContext,
 ) -> Option<Vec<u8>> {
-    let ctrl = mods.control_key();
-    let alt = mods.alt_key();
-    let shift = mods.shift_key();
+    let (key, mods) = (key.into(), mods.into());
+    let Mods { shift, alt, ctrl, command } = mods;
 
     // Kitty keyboard, "disambiguate escape codes". Without it a terminal cannot
     // tell Esc from Alt+something, or Ctrl+I from Tab, because both collapse to
@@ -49,19 +104,19 @@ pub fn encode(
     if ctx.kitty_flags & 1 != 0 {
         match key {
             Key::Named(NamedKey::Escape) => return Some(csi_u(27, mods)),
-            Key::Named(NamedKey::Enter) if mods != ModifiersState::empty() => {
+            Key::Named(NamedKey::Enter) if mods != Mods::default() => {
                 return Some(csi_u(13, mods))
             }
-            Key::Named(NamedKey::Tab) if ctrl || alt || mods.super_key() => {
+            Key::Named(NamedKey::Tab) if ctrl || alt || command => {
                 return Some(csi_u(9, mods))
             }
-            Key::Named(NamedKey::Backspace) if mods != ModifiersState::empty() => {
+            Key::Named(NamedKey::Backspace) if mods != Mods::default() => {
                 return Some(csi_u(127, mods))
             }
             Key::Character(sc) => {
                 // Ctrl+letter and any super-modified key are ambiguous or
                 // unrepresentable in the legacy encoding.
-                if ctrl || mods.super_key() {
+                if ctrl || command {
                     if let Some(c) = sc.chars().next() {
                         // Report the base (unshifted) key, lowercased, as kitty
                         // specifies; the shift state travels in the modifiers.
@@ -137,7 +192,7 @@ pub fn encode(
             NamedKey::F10 => csi(' ', Some(21)),
             NamedKey::F11 => csi(' ', Some(23)),
             NamedKey::F12 => csi(' ', Some(24)),
-            _ => return None,
+            NamedKey::Silent => return None,
         },
         Key::Character(s) => {
             if ctrl {
@@ -162,10 +217,10 @@ pub fn encode(
                 // The ordinary path: send whatever the keyboard layout produced
                 // as UTF-8. Arabic needs no special case — it arrives here like
                 // any other text.
-                text.unwrap_or(s.as_str()).as_bytes().to_vec()
+                text.unwrap_or(s).as_bytes().to_vec()
             }
         }
-        _ => match text {
+        Key::Other => match text {
             Some(t) if !t.is_empty() => t.as_bytes().to_vec(),
             _ => return None,
         },

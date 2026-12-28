@@ -181,3 +181,22 @@ fn ctrl_with_signs_and_digits_sends_what_xterm_does() {
         assert_eq!(with(&ch(key), Some(key), ModifiersState::CONTROL), [byte], "Ctrl+{key}");
     }
 }
+
+#[test]
+fn a_press_from_elsewhere_is_encoded_like_one_from_the_window() {
+    use alef_term::keys::{self, Mods};
+    let held = Mods { shift: true, ctrl: true, ..Default::default() };
+    let state = ModifiersState::SHIFT | ModifiersState::CONTROL;
+    for (theirs, ours) in [
+        (Key::Named(NamedKey::ArrowLeft), keys::Key::Named(keys::NamedKey::ArrowLeft)),
+        (Key::Named(NamedKey::F5), keys::Key::Named(keys::NamedKey::F5)),
+        (Key::Named(NamedKey::Shift), keys::Key::Named(keys::NamedKey::Silent)),
+        (Key::Character("c".into()), keys::Key::Character("c")),
+        (Key::Dead(None), keys::Key::Other),
+    ] {
+        for kitty_flags in [0, 1] {
+            let ctx = KeyContext { app_cursor: true, kitty_flags };
+            assert_eq!(encode(&theirs, Some("x"), state, ctx), encode(ours, Some("x"), held, ctx), "{ours:?}");
+        }
+    }
+}

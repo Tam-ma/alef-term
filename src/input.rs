@@ -1,8 +1,10 @@
 //! Clipboard and shortcut handling independent of a native window.
 use std::path::Path;
+#[cfg(feature = "app")]
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
 /// The Latin letter or sign on a physical key, as on a US keyboard.
+#[cfg(feature = "app")]
 fn latin_key(code: KeyCode) -> Option<&'static str> {
     Some(match code {
         KeyCode::KeyA => "a", KeyCode::KeyB => "b", KeyCode::KeyC => "c",
@@ -27,6 +29,7 @@ fn latin_key(code: KeyCode) -> Option<&'static str> {
 /// The key a program is told about when Ctrl is held. A control code exists
 /// only for Latin letters, so with Arabic, Cyrillic or another such layout in
 /// use it is the letter printed on the same key: Ctrl+C stays Ctrl+C.
+#[cfg(feature = "app")]
 pub fn control_key(logical: &Key, physical: PhysicalKey) -> Key {
     match (logical, physical) {
         (Key::Character(c), PhysicalKey::Code(code)) if c.chars().next().is_some_and(|c| c >= '\u{370}') => {
@@ -38,6 +41,7 @@ pub fn control_key(logical: &Key, physical: PhysicalKey) -> Key {
 
 /// Keep Command shortcuts available while typing on an Arabic keyboard.
 /// ASCII layouts retain their logical bindings (including Dvorak/AZERTY).
+#[cfg(feature = "app")]
 pub fn command_key(logical: &Key, physical: PhysicalKey) -> Key {
     if let Key::Character(c) = logical {
         if c.is_ascii() {

@@ -17,7 +17,6 @@ pub mod commands;
 pub mod cli;
 #[cfg(feature = "app")]
 mod clipboard;
-#[cfg(feature = "app")]
 pub mod input;
 pub mod font;
 #[cfg(feature = "app")]
@@ -28,11 +27,9 @@ pub mod hash;
 #[cfg(feature = "app")]
 pub mod frame_hold;
 pub mod grid;
-#[cfg(feature = "app")]
 pub mod keys;
 pub mod kitty_graphics;
 pub mod layout;
-#[cfg(feature = "app")]
 pub mod mouse;
 #[cfg(feature = "app")]
 pub mod notify;
